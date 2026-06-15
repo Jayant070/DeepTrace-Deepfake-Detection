@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>DeepTrace — Deepfake Video Detection</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
+
+  :root {
+    --bg:        #0a0c10;
+    --surface:   #10141c;
+    --border:    #1e2535;
+    --border2:   #2a3348;
+    --text:      #e2e8f0;
+    --muted:     #64748b;
+    --fake:      #f43f5e;
+    --fake-dim:  rgba(244,63,94,0.12);
+    --real:      #10b981;
+    --real-dim:  rgba(16,185,129,0.12);
+    --accent:    #6366f1;
+    --accent2:   #818cf8;
+    --warning:   #f59e0b;
+    --scan:      rgba(99,102,241,0.15);
+    --mono: 'Space Mono', monospace;
+    --sans: 'Space Grotesk', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Scan line overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px,
+      rgba(255,255,255,0.015) 2px, rgba(255,255,255,0.015) 4px
+    );
+    pointer-events: none; z-index: 0;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 20px 40px;
+    border-bottom: 1px solid var(--border);
+    position: relative; z-index: 1;
+  }
+  .logo-mark {
+    width: 36px; height: 36px;
+    background: linear-gradient(135deg, var(--accent), var(--fake));
+    clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+    flex-shrink: 0;
+  }
+  .logo-text { font-family: var(--mono); font-size: 18px; font-weight: 700; letter-spacing: 0.1em; }
+  .logo-text span { color: var(--accent2); }
+  .header-tag {
+    margin-left: auto;
+    font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.15em; text-transform: uppercase;
+    border: 1px solid var(--border2); padding: 4px 10px; border-radius: 3px;
+  }
+
+  /* ── Main layout ── */
+  main {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    padding: 60px 24px 80px; position: relative; z-index: 1; gap: 48px;
+  }
+
+  /* ── Hero ── */
+  .hero { text-align: center; max-width: 640px; }
+  .hero-eyebrow {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.2em;
+    color: var(--accent2); text-transform: uppercase; margin-bottom: 16px;
+  }
+  .hero h1 {
+    font-size: clamp(32px, 5vw, 52px); font-weight: 700;
+    line-height: 1.1; letter-spacing: -0.02em;
+    background: linear-gradient(135deg, var(--text) 30%, var(--muted));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .hero p {
+    margin-top: 16px; font-size: 15px; color: var(--muted); line-height: 1.6;
+  }
+
+  /* ── Upload card ── */
+  .upload-card {
+    width: 100%; max-width: 680px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .upload-zone {
+    padding: 48px 32px;
+    border: 2px dashed var(--border2);
+    margin: 24px;
+    border-radius: 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    position: relative;
+  }
+  .upload-zone:hover, .upload-zone.drag-over {
+    border-color: var(--accent);
+    background: var(--scan);
+  }
+  .upload-zone input[type=file] {
+    position: absolute; inset: 0; opacity: 0; cursor: pointer;
+  }
+  .upload-icon {
+    width: 56px; height: 56px; margin: 0 auto 16px;
+    background: var(--border); border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .upload-icon svg { width: 24px; height: 24px; stroke: var(--accent2); }
+  .upload-title { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+  .upload-sub { font-size: 13px; color: var(--muted); }
+  .upload-formats {
+    margin-top: 10px; font-family: var(--mono); font-size: 11px;
+    color: var(--border2);
+  }
+
+  .file-preview {
+    display: none;
+    align-items: center; gap: 14px;
+    background: var(--border);
+    border-radius: 10px;
+    padding: 14px 18px;
+    margin: 0 24px 24px;
+  }
+  .file-preview.show { display: flex; }
+  .file-preview-icon {
+    width: 40px; height: 40px; border-radius: 8px;
+    background: var(--scan); flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .file-preview-icon svg { width: 20px; height: 20px; stroke: var(--accent2); }
+  .file-preview-name { font-size: 14px; font-weight: 500; }
+  .file-preview-size { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .file-preview-clear {
+    margin-left: auto; cursor: pointer;
+    width: 28px; height: 28px; border-radius: 6px;
+    background: transparent; border: 1px solid var(--border2);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--muted); transition: background 0.15s, color 0.15s;
+  }
+  .file-preview-clear:hover { background: var(--fake-dim); color: var(--fake); }
+
+  .analyze-btn {
+    display: block; width: calc(100% - 48px);
+    margin: 0 24px 24px;
+    padding: 16px;
+    background: linear-gradient(135deg, var(--accent), #4f46e5);
+    border: none; border-radius: 10px;
+    color: #fff; font-family: var(--sans); font-size: 15px; font-weight: 600;
+    letter-spacing: 0.02em; cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+    position: relative; overflow: hidden;
+  }
+  .analyze-btn:hover { opacity: 0.9; transform: translateY(-1px); }
+  .analyze-btn:active { transform: translateY(0); }
+  .analyze-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  /* ── Progress ── */
+  .progress-wrap {
+    display: none; margin: 0 24px 24px;
+  }
+  .progress-wrap.show { display: block; }
+  .progress-label {
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    margin-bottom: 8px; display: flex; justify-content: space-between;
+  }
+  .progress-bar {
+    height: 4px; background: var(--border);
+    border-radius: 2px; overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    width: 0%; transition: width 0.4s ease;
+    animation: shimmer 1.5s infinite;
+  }
+  @keyframes shimmer {
+    0%   { filter: brightness(1); }
+    50%  { filter: brightness(1.4); }
+    100% { filter: brightness(1); }
+  }
+
+  /* ── Result card ── */
+  .result-card {
+    width: 100%; max-width: 680px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    display: none;
+  }
+  .result-card.show { display: block; }
+
+  .verdict-band {
+    padding: 32px;
+    display: flex; align-items: center; gap: 24px;
+  }
+  .verdict-band.fake { background: var(--fake-dim); border-bottom: 1px solid rgba(244,63,94,0.2); }
+  .verdict-band.real { background: var(--real-dim); border-bottom: 1px solid rgba(16,185,129,0.2); }
+
+  .verdict-icon {
+    width: 64px; height: 64px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 28px;
+  }
+  .verdict-band.fake .verdict-icon { background: rgba(244,63,94,0.2); }
+  .verdict-band.real .verdict-icon { background: rgba(16,185,129,0.2); }
+
+  .verdict-label {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em;
+    text-transform: uppercase; margin-bottom: 6px;
+  }
+  .verdict-band.fake .verdict-label { color: var(--fake); }
+  .verdict-band.real .verdict-label { color: var(--real); }
+
+  .verdict-heading {
+    font-size: clamp(24px, 4vw, 36px); font-weight: 700;
+    letter-spacing: -0.02em; line-height: 1;
+  }
+  .verdict-band.fake .verdict-heading { color: var(--fake); }
+  .verdict-band.real .verdict-heading { color: var(--real); }
+
+  .verdict-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
+
+  .confidence-ring {
+    margin-left: auto; flex-shrink: 0;
+    position: relative; width: 80px; height: 80px;
+  }
+  .confidence-ring svg { transform: rotate(-90deg); }
+  .confidence-ring-text {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    font-family: var(--mono);
+  }
+  .confidence-ring-pct {
+    font-size: 16px; font-weight: 700; line-height: 1;
+  }
+  .confidence-ring-caption {
+    font-size: 8px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase;
+  }
+
+  /* ── Stats grid ── */
+  .stats-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 1px; background: var(--border);
+  }
+  .stat-cell {
+    background: var(--surface);
+    padding: 20px 24px;
+  }
+  .stat-label {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.15em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 6px;
+  }
+  .stat-val {
+    font-family: var(--mono); font-size: 22px; font-weight: 700;
+  }
+  .stat-val.fake { color: var(--fake); }
+  .stat-val.real { color: var(--real); }
+  .stat-val.neutral { color: var(--text); }
+
+  /* ── Frame chart ── */
+  .frame-section { padding: 24px; }
+  .section-head {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 16px;
+  }
+  .frame-bars { display: flex; gap: 4px; align-items: flex-end; height: 80px; }
+  .frame-bar-wrap {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; gap: 3px; height: 100%;
+  }
+  .frame-bar {
+    width: 100%; border-radius: 3px 3px 0 0;
+    transition: height 0.5s cubic-bezier(0.4,0,0.2,1);
+    min-height: 4px;
+    position: relative;
+  }
+  .frame-bar:hover::after {
+    content: attr(data-tip);
+    position: absolute; bottom: calc(100% + 6px); left: 50%;
+    transform: translateX(-50%);
+    background: #1e2535; border: 1px solid var(--border2);
+    font-family: var(--mono); font-size: 10px; color: var(--text);
+    padding: 4px 8px; border-radius: 4px; white-space: nowrap;
+    pointer-events: none; z-index: 10;
+  }
+  .frame-bar.fake-bar { background: var(--fake); opacity: 0.8; }
+  .frame-bar.real-bar { background: var(--real); opacity: 0.8; }
+  .frame-bar.borderline { opacity: 0.5; }
+  .frame-num {
+    font-family: var(--mono); font-size: 9px; color: var(--muted);
+  }
+
+  /* ── Error ── */
+  .error-banner {
+    display: none; align-items: center; gap: 12px;
+    background: rgba(244,63,94,0.08); border: 1px solid rgba(244,63,94,0.3);
+    border-radius: 10px; padding: 14px 18px;
+    color: var(--fake); font-size: 14px;
+    width: 100%; max-width: 680px;
+  }
+  .error-banner.show { display: flex; }
+
+  /* ── Footer ── */
+  footer {
+    text-align: center; padding: 24px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    border-top: 1px solid var(--border);
+    position: relative; z-index: 1;
+  }
+
+  /* ── Fused verdict band ── */
+  .fused-band {
+    padding: 20px 32px;
+    display: flex; align-items: center; gap: 16px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: rgba(99,102,241,0.06);
+  }
+  .fused-pill {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.15em;
+    text-transform: uppercase; color: var(--accent2);
+    background: rgba(99,102,241,0.15); border: 1px solid rgba(99,102,241,0.3);
+    padding: 3px 10px; border-radius: 20px; flex-shrink: 0;
+  }
+  .fused-verdict-text {
+    font-family: var(--mono); font-size: 18px; font-weight: 700;
+  }
+  .fused-verdict-text.fake { color: var(--fake); }
+  .fused-verdict-text.real { color: var(--real); }
+  .fused-meta {
+    font-size: 12px; color: var(--muted); margin-top: 2px;
+  }
+  .fused-conf {
+    margin-left: auto; font-family: var(--mono);
+    font-size: 22px; font-weight: 700; flex-shrink: 0;
+  }
+  .fused-conf.fake { color: var(--fake); }
+  .fused-conf.real { color: var(--real); }
+  .agreement-badge {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em;
+    text-transform: uppercase; padding: 3px 10px; border-radius: 20px;
+    flex-shrink: 0;
+  }
+  .agreement-badge.agree   { background: rgba(16,185,129,0.12); color: var(--real); border: 1px solid rgba(16,185,129,0.3); }
+  .agreement-badge.disagree { background: rgba(244,63,94,0.12); color: var(--fake); border: 1px solid rgba(244,63,94,0.3); }
+  .agreement-badge.uncertain { background: rgba(245,158,11,0.12); color: var(--warning); border: 1px solid rgba(245,158,11,0.3); }
+
+  /* ── Temporal signals section ── */
+  .temporal-section { padding: 24px; border-bottom: 1px solid var(--border); }
+  .temporal-signals { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+  .signal-row { display: flex; align-items: center; gap: 12px; }
+  .signal-name {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--muted);
+    width: 140px; flex-shrink: 0;
+  }
+  .signal-track {
+    flex: 1; height: 6px; background: var(--border);
+    border-radius: 3px; overflow: hidden;
+  }
+  .signal-fill {
+    height: 100%; border-radius: 3px;
+    transition: width 0.7s cubic-bezier(0.4,0,0.2,1);
+    width: 0%;
+  }
+  .signal-fill.low    { background: var(--real); }
+  .signal-fill.mid    { background: var(--warning); }
+  .signal-fill.high   { background: var(--fake); }
+  .signal-pct {
+    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    width: 38px; text-align: right; flex-shrink: 0;
+  }
+  .signal-pct.low  { color: var(--real); }
+  .signal-pct.mid  { color: var(--warning); }
+  .signal-pct.high { color: var(--fake); }
+
+  /* temporal score summary row */
+  .temporal-summary {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border);
+  }
+  .temporal-verdict-tag {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em;
+    text-transform: uppercase; padding: 4px 12px; border-radius: 20px;
+  }
+  .temporal-verdict-tag.FAKE     { background: var(--fake-dim); color: var(--fake); border: 1px solid rgba(244,63,94,0.3); }
+  .temporal-verdict-tag.REAL     { background: var(--real-dim); color: var(--real); border: 1px solid rgba(16,185,129,0.3); }
+  .temporal-verdict-tag.UNCERTAIN{ background: rgba(245,158,11,0.1); color: var(--warning); border: 1px solid rgba(245,158,11,0.3); }
+  .temporal-score-val {
+    font-family: var(--mono); font-size: 13px; color: var(--muted);
+  }
+  .temporal-score-val span { color: var(--text); font-weight: 700; }
+
+  /* ── Responsive ── */
+  @media (max-width: 540px) {
+    header { padding: 16px 20px; }
+    .hero h1 { font-size: 28px; }
+    .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    .verdict-band { flex-wrap: wrap; }
+    .confidence-ring { margin-left: 0; }
+    .signal-name { width: 100px; font-size: 9px; }
+    .fused-band { flex-wrap: wrap; }
+    .fused-conf { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo-mark"></div>
+  <div class="logo-text">Deep<span>Trace</span></div>
+  <div class="header-tag">MobileNetV3 · CelebDF · 9-Signal Temporal</div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="hero-eyebrow">Deepfake Video Detection</div>
+    <h1>Is this video real?</h1>
+    <p>Spatial frame-level analysis fused with a 9-signal temporal consistency engine — frame motion, blur, colour, edges, FFT artifacts, face-region noise, compression patterns, eye-flicker, and saturation anomalies.</p>
+  </div>
+
+  <!-- Upload card -->
+  <div class="upload-card">
+    <div class="upload-zone" id="dropZone">
+      <input type="file" id="videoInput" accept="video/*"/>
+      <div class="upload-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+        </svg>
+      </div>
+      <div class="upload-title">Drop a video or click to browse</div>
+      <div class="upload-sub">The video is processed locally — nothing is stored</div>
+      <div class="upload-formats">MP4 · MOV · AVI · MKV · WEBM</div>
+    </div>
+
+    <div class="file-preview" id="filePreview">
+      <div class="file-preview-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <path d="M8 21h8M12 17v4"/>
+        </svg>
+      </div>
+      <div>
+        <div class="file-preview-name" id="previewName">—</div>
+        <div class="file-preview-size" id="previewSize">—</div>
+      </div>
+      <div class="file-preview-clear" id="clearFile" title="Remove">✕</div>
+    </div>
+
+    <div class="progress-wrap" id="progressWrap">
+      <div class="progress-label">
+        <span id="progressLabel">Analysing frames…</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    </div>
+
+    <button class="analyze-btn" id="analyzeBtn" disabled>
+      Analyse Video
+    </button>
+  </div>
+
+  <!-- Error -->
+  <div class="error-banner" id="errorBanner">
+    <span>⚠</span>
+    <span id="errorText">Something went wrong.</span>
+  </div>
+
+  <!-- Result -->
+  <div class="result-card" id="resultCard">
+
+    <div class="verdict-band" id="verdictBand">
+      <div class="verdict-icon" id="verdictIcon"></div>
+      <div>
+        <div class="verdict-label" id="verdictLabel"></div>
+        <div class="verdict-heading" id="verdictHeading"></div>
+        <div class="verdict-sub" id="verdictSub"></div>
+      </div>
+      <div class="confidence-ring" id="confRing">
+        <svg width="80" height="80" viewBox="0 0 80 80">
+          <circle cx="40" cy="40" r="32" fill="none" stroke="#1e2535" stroke-width="8"/>
+          <circle cx="40" cy="40" r="32" fill="none" stroke-width="8"
+                  stroke-linecap="round" id="confArc"
+                  stroke-dasharray="201" stroke-dashoffset="201"/>
+        </svg>
+        <div class="confidence-ring-text">
+          <div class="confidence-ring-pct" id="confPct">0%</div>
+          <div class="confidence-ring-caption">conf</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-cell">
+        <div class="stat-label">Frames Sampled</div>
+        <div class="stat-val neutral" id="statFrames">—</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">Fake Votes</div>
+        <div class="stat-val fake" id="statFakeVotes">—</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">Real Votes</div>
+        <div class="stat-val real" id="statRealVotes">—</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">Avg Fake Prob</div>
+        <div class="stat-val fake" id="statAvgFake">—</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">Avg Real Prob</div>
+        <div class="stat-val real" id="statAvgReal">—</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">File</div>
+        <div class="stat-val neutral" style="font-size:13px;word-break:break-all" id="statFile">—</div>
+      </div>
+    </div>
+
+    <div class="frame-section">
+      <div class="section-head">Per-frame fake probability</div>
+      <div class="frame-bars" id="frameBars"></div>
+    </div>
+
+    <!-- Fused verdict -->
+    <div class="fused-band" id="fusedBand">
+      <div class="fused-pill">Fused</div>
+      <div>
+        <div class="fused-verdict-text" id="fusedLabel">—</div>
+        <div class="fused-meta" id="fusedMeta">—</div>
+      </div>
+      <div class="agreement-badge" id="agreementBadge">—</div>
+      <div class="fused-conf" id="fusedConf">—</div>
+    </div>
+
+    <!-- Temporal signals -->
+    <div class="temporal-section">
+      <div class="section-head">Temporal consistency analysis</div>
+      <div class="temporal-signals" id="temporalSignals"></div>
+      <div class="temporal-summary">
+        <div>
+          <div class="stat-label" style="margin-bottom:6px">Overall temporal score</div>
+          <div class="temporal-score-val">Score: <span id="temporalScoreVal">—</span></div>
+        </div>
+        <div class="temporal-verdict-tag" id="temporalVerdictTag">—</div>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<footer>DeepTrace · MobileNetV3 (CelebDF) · Spatial + 9-Signal Temporal Fusion · COEP Research</footer>
+
+<script>
+const videoInput  = document.getElementById('videoInput');
+const dropZone    = document.getElementById('dropZone');
+const filePreview = document.getElementById('filePreview');
+const previewName = document.getElementById('previewName');
+const previewSize = document.getElementById('previewSize');
+const clearFile   = document.getElementById('clearFile');
+const analyzeBtn  = document.getElementById('analyzeBtn');
+const progressWrap= document.getElementById('progressWrap');
+const progressFill= document.getElementById('progressFill');
+const progressLabel=document.getElementById('progressLabel');
+const progressPct = document.getElementById('progressPct');
+const errorBanner = document.getElementById('errorBanner');
+const errorText   = document.getElementById('errorText');
+const resultCard  = document.getElementById('resultCard');
+
+let selectedFile = null;
+
+function fmtSize(bytes) {
+  if (bytes < 1024*1024) return (bytes/1024).toFixed(1)+' KB';
+  return (bytes/(1024*1024)).toFixed(1)+' MB';
+}
+
+function setFile(file) {
+  selectedFile = file;
+  previewName.textContent = file.name;
+  previewSize.textContent = fmtSize(file.size);
+  filePreview.classList.add('show');
+  analyzeBtn.disabled = false;
+  hideError();
+}
+
+function clearSelection() {
+  selectedFile = null;
+  videoInput.value = '';
+  filePreview.classList.remove('show');
+  analyzeBtn.disabled = true;
+  resultCard.classList.remove('show');
+  hideError();
+}
+
+function showError(msg) {
+  errorText.textContent = msg;
+  errorBanner.classList.add('show');
+}
+function hideError() { errorBanner.classList.remove('show'); }
+
+function setProgress(pct, label) {
+  progressFill.style.width = pct + '%';
+  progressPct.textContent = pct + '%';
+  if (label) progressLabel.textContent = label;
+}
+
+videoInput.addEventListener('change', e => {
+  if (e.target.files[0]) setFile(e.target.files[0]);
+});
+
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+});
+
+clearFile.addEventListener('click', clearSelection);
+
+analyzeBtn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+  hideError();
+  resultCard.classList.remove('show');
+  analyzeBtn.disabled = true;
+  progressWrap.classList.add('show');
+  setProgress(10, 'Uploading video…');
+
+  const fd = new FormData();
+  fd.append('video', selectedFile);
+
+  // Fake progress animation while waiting
+  let fakeP = 10;
+  const ticker = setInterval(() => {
+    if (fakeP < 85) { fakeP += 3; setProgress(fakeP, 'Extracting & analysing frames…'); }
+  }, 300);
+
+  try {
+    const res = await fetch('/predict', { method: 'POST', body: fd });
+    clearInterval(ticker);
+    setProgress(95, 'Compiling results…');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Server error');
+    setProgress(100, 'Done');
+    setTimeout(() => {
+      progressWrap.classList.remove('show');
+      renderResult(data);
+    }, 400);
+  } catch (err) {
+    clearInterval(ticker);
+    progressWrap.classList.remove('show');
+    showError(err.message);
+    analyzeBtn.disabled = false;
+  }
+});
+
+function renderResult(d) {
+  // ── Spatial verdict (unchanged logic) ────────────────────────────────────
+  const isFake = d.label === 'FAKE';
+  const band = document.getElementById('verdictBand');
+  band.className = 'verdict-band ' + (isFake ? 'fake' : 'real');
+
+  document.getElementById('verdictIcon').textContent = isFake ? '⚠' : '✓';
+  document.getElementById('verdictLabel').textContent = isFake ? 'Detected' : 'Verified';
+  document.getElementById('verdictHeading').textContent = isFake ? 'FAKE VIDEO' : 'REAL VIDEO';
+  document.getElementById('verdictSub').textContent =
+    `${d.fake_votes} of ${d.total_frames} frames voted fake`;
+
+  // Confidence ring
+  const arc = document.getElementById('confArc');
+  const col = isFake ? '#f43f5e' : '#10b981';
+  arc.setAttribute('stroke', col);
+  const circumference = 201;
+  const offset = circumference - (d.confidence / 100) * circumference;
+  setTimeout(() => { arc.style.transition = 'stroke-dashoffset 0.8s ease'; arc.setAttribute('stroke-dashoffset', offset); }, 50);
+  document.getElementById('confPct').textContent = d.confidence.toFixed(1) + '%';
+  document.getElementById('confPct').style.color = col;
+
+  // Stats grid
+  document.getElementById('statFrames').textContent = d.total_frames;
+  document.getElementById('statFakeVotes').textContent = d.fake_votes;
+  document.getElementById('statRealVotes').textContent = d.real_votes;
+  document.getElementById('statAvgFake').textContent = d.avg_fake_prob.toFixed(1) + '%';
+  document.getElementById('statAvgReal').textContent = d.avg_real_prob.toFixed(1) + '%';
+  document.getElementById('statFile').textContent = d.filename || '—';
+
+  // Frame bars
+  const bars = document.getElementById('frameBars');
+  bars.innerHTML = '';
+  (d.frame_probs || []).forEach((fp) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'frame-bar-wrap';
+    const bar = document.createElement('div');
+    const pct = fp.fake;
+    bar.className = 'frame-bar ' + (pct > 50 ? 'fake-bar' : 'real-bar');
+    if (Math.abs(pct - 50) < 10) bar.classList.add('borderline');
+    bar.style.height = pct + '%';
+    bar.setAttribute('data-tip', `F${fp.frame}: fake ${pct}%`);
+    const num = document.createElement('div');
+    num.className = 'frame-num';
+    num.textContent = fp.frame;
+    wrap.appendChild(bar); wrap.appendChild(num);
+    bars.appendChild(wrap);
+  });
+
+  // ── Fused verdict ─────────────────────────────────────────────────────────
+  if (d.fused) {
+    const f = d.fused;
+    const fusedIsFake = f.fused_label === 'FAKE';
+    const fusedCol = fusedIsFake ? 'fake' : 'real';
+
+    const fusedLabelEl = document.getElementById('fusedLabel');
+    fusedLabelEl.textContent = f.fused_label;
+    fusedLabelEl.className = 'fused-verdict-text ' + fusedCol;
+
+    document.getElementById('fusedMeta').textContent =
+      `Spatial ${d.avg_fake_prob.toFixed(1)}% fake  ·  Temporal blend α=${f.alpha_used !== undefined ? f.alpha_used.toFixed(2) : '0.40'}`;
+
+    const fusedConfEl = document.getElementById('fusedConf');
+    fusedConfEl.textContent = f.fused_confidence.toFixed(1) + '%';
+    fusedConfEl.className = 'fused-conf ' + fusedCol;
+
+    // Agreement badge
+    const badge = document.getElementById('agreementBadge');
+    const ag = f.agreement;
+    if (ag === 'agree') {
+      badge.textContent = '✓ Models agree';
+      badge.className = 'agreement-badge agree';
+    } else if (ag === 'disagree') {
+      badge.textContent = '✗ Models disagree';
+      badge.className = 'agreement-badge disagree';
+    } else {
+      badge.textContent = '~ Temporal uncertain';
+      badge.className = 'agreement-badge uncertain';
+    }
+  }
+
+  // ── Temporal signals ──────────────────────────────────────────────────────
+  if (d.temporal) {
+    const t = d.temporal;
+    const signalLabels = {
+      frame_diff:            'Frame diff',
+      blur_inconsistency:    'Blur inconsistency',
+      color_shift:           'Colour shift',
+      edge_inconsistency:    'Edge inconsistency',
+      fft_spike:             'FFT artifacts',
+      face_region_variance:  'Face noise',
+      compression_artifact:  'Compression patterns',
+      eye_region_flicker:    'Eye flicker',
+      saturation_anomaly:    'Saturation anomaly',
+    };
+    const sigContainer = document.getElementById('temporalSignals');
+    sigContainer.innerHTML = '';
+    Object.entries(t.signal_scores).forEach(([key, val]) => {
+      const tier = val >= 60 ? 'high' : val >= 35 ? 'mid' : 'low';
+      const row = document.createElement('div');
+      row.className = 'signal-row';
+      row.innerHTML = `
+        <div class="signal-name">${signalLabels[key] || key}</div>
+        <div class="signal-track">
+          <div class="signal-fill ${tier}" style="width:0%" data-target="${val}"></div>
+        </div>
+        <div class="signal-pct ${tier}">${val.toFixed(1)}%</div>`;
+      sigContainer.appendChild(row);
+    });
+    // Animate bars after DOM insertion
+    setTimeout(() => {
+      sigContainer.querySelectorAll('.signal-fill').forEach(el => {
+        el.style.width = el.dataset.target + '%';
+      });
+    }, 80);
+
+    // Summary row
+    document.getElementById('temporalScoreVal').textContent = t.temporal_score.toFixed(1) + '%';
+    const tvTag = document.getElementById('temporalVerdictTag');
+    tvTag.textContent = t.temporal_verdict;
+    tvTag.className = 'temporal-verdict-tag ' + t.temporal_verdict;
+  }
+
+  resultCard.classList.add('show');
+  resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  analyzeBtn.disabled = false;
+}
+</script>
+</body>
+</html>

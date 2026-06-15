@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environment
+venv/
+.env
+
+# ML models
+*.pth
+*.pt
+*.ckpt
+*.h5
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Uploads
+uploads/
+temp/
